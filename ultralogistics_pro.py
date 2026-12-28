@@ -123,7 +123,7 @@ HANDLING_NOTE_BY_CLASS = {
         "Low-floor pallet: unit ships WITHOUT glass (glazing shipped separately). "
         "Transport only, not suitable for transshipment/handling."
     ),
-    CLASS_SLANT: "Slant rack: confirm with factory whether glass ships in the unit.",
+    CLASS_SLANT: "Slant rack: glass ships in the unit.",
     CLASS_OVERSIZE: "Exceeds all factory transport options: split or disassemble.",
 }
 
@@ -1391,8 +1391,6 @@ def glass_note(transport_class: str, utype: str) -> str:
         return "N/A"
     if transport_class == CLASS_LOW:
         return "SHIP SEPARATELY"
-    if transport_class == CLASS_SLANT:
-        return "IN UNIT (confirm)"
     if transport_class == CLASS_OVERSIZE:
         return "-"
     return "IN UNIT"
@@ -1510,11 +1508,11 @@ def build_unit_issue_report(
         elif cls == CLASS_SLANT:
             severity = "INFO"
             problems.append(f'Ships on slant rack (vertical {vertical:.1f}" leaned to {lim.slant_target_v:.1f}")')
-            recs.append("Confirm with factory whether glass ships in the unit")
+            recs.append("None needed; glass ships in the unit")
         elif orient == "SIDE" and p.orientation == "AUTO":
             severity = "INFO"
             problems.append("Turned on its side to fit standard height")
-            recs.append("Confirm the unit may ship on its side")
+            recs.append("None needed; long units ship on their side")
 
         if cls != CLASS_OVERSIZE:
             single = Crate(order=p.source_order, pclass=cls if cls != CLASS_DIS else CLASS_STD)
@@ -3389,7 +3387,7 @@ def apply_unit_choice(orig: str, choice: str, vehicle_data: Dict[str, float], a:
 
 def option_text(choice: str, g: Dict[str, Any], lim: TransportLimits, a: LogisticsAssumptions) -> Tuple[str, str]:
     if choice == OPT_SLANT:
-        return "Slant rack, glass stays in", "Avoids a separate glass shipment. Confirm with the factory."
+        return "Slant rack, glass stays in", "Avoids a separate glass shipment."
     if choice == OPT_LOW:
         return "Low-floor pallet, glass ships separately", "Transport only. Not suited to transshipment or rough handling."
     if choice == OPT_DIS:
@@ -3942,11 +3940,19 @@ def render_order_preview(name: str) -> None:
     if sub.empty:
         return
 
-    table = sub.groupby("Orig", sort=False).agg(
-        Mark=("Mark", "first"), Width=("W", "first"), Height=("H", "first"),
-        Type=("Type", "first"), Qty=("ID", "count"),
-    ).reset_index(drop=True)
-    table = table.rename(columns={"Width": "Width (in)", "Height": "Height (in)"})
+    # Group by size and type too: a mark can be entered twice with different sizes,
+    # and Apply rebuilds the order from this table.
+    table = sub.groupby(["Orig", "W", "H", "Type"], sort=False, dropna=False).agg(
+        Mark=("Mark", "first"), Qty=("ID", "count"),
+    ).reset_index()[["Mark", "W", "H", "Type", "Qty"]]
+    table = table.rename(columns={"W": "Width (in)", "H": "Height (in)"})
+
+    repeated = table.loc[table["Mark"].duplicated(), "Mark"].astype(str).unique()
+    if len(repeated):
+        st.warning(
+            f"Used for more than one size or type: {', '.join(repeated)}. "
+            "Give each one its own mark below, then press Apply changes."
+        )
 
     st.markdown("**Edit units**")
     st.caption(
